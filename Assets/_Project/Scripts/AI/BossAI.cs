@@ -56,6 +56,27 @@ namespace TodayIQuit.AI
         [Tooltip("玩家離開視線後持續追逐的寬限時間（單位：秒）")]
         private float _loseSightDuration = 2.5f;
 
+        [SerializeField]
+        [Tooltip("用來阻擋主管視線的牆壁圖層（Wall Layer）")]
+        private LayerMask _wallLayerMask;
+
+        [Header("A* 尋路設定")]
+        [SerializeField]
+        [Tooltip("A* 尋路網格左下角邊界")]
+        private Vector2 _mapMinBounds = new Vector2(-13.5f, -8.5f);
+
+        [SerializeField]
+        [Tooltip("A* 尋路網格右上角邊界")]
+        private Vector2 _mapMaxBounds = new Vector2(13.5f, 8.5f);
+
+        [SerializeField]
+        [Tooltip("A* 尋路網格大小（單位：公尺）")]
+        private float _pathGridSize = 0.5f;
+
+        [SerializeField]
+        [Tooltip("主管碰撞半徑，用於尋路避開牆壁與家具")]
+        private float _agentRadius = 0.45f;
+
         [Header("參照綁定")]
         [SerializeField]
         [Tooltip("玩家 Transform 參照（若留空將於 Awake 自動搜尋 Player）")]
@@ -81,8 +102,11 @@ namespace TodayIQuit.AI
         private float _loseSightTimer;
         private Vector2 _lastKnownPlayerPos;
         private bool _hasReachedLastKnownPos;
-        private Vector2 _lastStuckCheckPos;
-        private float _stuckTimer;
+        private GridPathfinder2D _pathfinder;
+        private readonly List<Vector2> _currentPath = new List<Vector2>();
+        private int _pathWaypointIndex;
+        private float _chaseRepathTimer;
+        private Vector2 _currentPathGoal;
 
         private void Awake()
         {
@@ -100,6 +124,12 @@ namespace TodayIQuit.AI
             if (_patrolPoints.Count == 0)
             {
                 Transform patrolRoot = transform.Find("PatrolPoints");
+                if (patrolRoot == null)
+                {
+                    GameObject rootObj = GameObject.Find("PatrolPoints");
+                    if (rootObj != null) patrolRoot = rootObj.transform;
+                }
+
                 if (patrolRoot != null)
                 {
                     // 將巡邏點根物件解除父子關係，避免巡邏點跟著主管一起移動
@@ -115,6 +145,10 @@ namespace TodayIQuit.AI
             {
                 _alertIndicator.SetActive(false);
             }
+
+            // 建立並烘焙 2D A* 尋路網格，讓主管能判斷路線可行性並繞過牆壁與家具
+            _pathfinder = new GridPathfinder2D(_mapMinBounds, _mapMaxBounds, _pathGridSize, _agentRadius, transform);
+            _currentPatrolIndex = GetRandomFeasiblePatrolIndex(-1);
         }
 
         private void Update()
@@ -202,7 +236,7 @@ namespace TodayIQuit.AI
                 case BossState.Chase:
                     if (_playerTransform != null)
                     {
-                        MoveTowards(_playerTransform.position, _chaseSpeed);
+                        FollowPathTo(_playerTransform.position, _chaseSpeed);
                     }
                     break;
 
@@ -225,11 +259,12 @@ namespace TodayIQuit.AI
             Transform targetPoint = _patrolPoints[_currentPatrolIndex];
             if (targetPoint == null) return;
 
-            if (MoveTowards(targetPoint.position, _patrolSpeed))
+            if (FollowPathTo(targetPoint.position, _patrolSpeed))
             {
-                // 抵達巡邏點後短暫停留，再切換至下一個巡邏點
+                // 抵達巡邏點後短暫停留，並隨機選擇下一個具備可行路徑的巡邏點
                 _stateTimer = _patrolWaitTime;
-                _currentPatrolIndex = (_currentPatrolIndex + 1) % _patrolPoints.Count;
+                _currentPatrolIndex = GetRandomFeasiblePatrolIndex(_currentPatrolIndex);
+                _currentPath.Clear();
             }
         }
 
@@ -237,9 +272,10 @@ namespace TodayIQuit.AI
         {
             if (!_hasReachedLastKnownPos)
             {
-                if (MoveTowards(_lastKnownPlayerPos, _patrolSpeed))
+                if (FollowPathTo(_lastKnownPlayerPos, _patrolSpeed))
                 {
                     _hasReachedLastKnownPos = true;
+                    _currentPath.Clear();
                 }
                 return;
             }
@@ -250,94 +286,102 @@ namespace TodayIQuit.AI
                 return;
             }
 
-            Transform nearestPoint = GetNearestPatrolPoint();
-            if (nearestPoint == null || MoveTowards(nearestPoint.position, _patrolSpeed))
+            Transform feasiblePoint = _patrolPoints[_currentPatrolIndex];
+            if (feasiblePoint == null || FollowPathTo(feasiblePoint.position, _patrolSpeed))
             {
+                _currentPath.Clear();
                 ChangeState(BossState.Patrol);
             }
         }
 
         /// <summary>
-        /// 朝目標座標移動，若已抵達門檻距離內則回傳 true。
+        /// 透過 A* 尋路沿可行路徑移動至目標座標，若已抵達或無路可走則回傳 true。
         /// </summary>
-        private bool MoveTowards(Vector2 targetPos, float speed)
+        private bool FollowPathTo(Vector2 goalPos, float speed)
         {
-            // 清除碰撞殘餘速度，避免主管被撞飛或滑動
             _rb.linearVelocity = Vector2.zero;
 
-            Vector2 currentPos = _rb.position;
-            Vector2 toTarget = targetPos - currentPos;
-
-            if (toTarget.sqrMagnitude <= _arrivalThreshold * _arrivalThreshold)
+            // 若目標改變或路徑為空，重新計算 A* 可行路徑
+            if (_currentPath.Count == 0 || ((_currentPathGoal - goalPos).sqrMagnitude > 0.25f && _chaseRepathTimer <= 0f))
             {
-                _stuckTimer = 0f;
+                _currentPathGoal = goalPos;
+                _chaseRepathTimer = 0.35f;
+                _pathWaypointIndex = 0;
+
+                if (_pathfinder == null || !_pathfinder.TryFindPath(_rb.position, goalPos, _currentPath))
+                {
+                    // 若無可行路徑，放棄此目標避免撞牆卡死
+                    return true;
+                }
+            }
+
+            if (_chaseRepathTimer > 0f)
+            {
+                _chaseRepathTimer -= Time.fixedDeltaTime;
+            }
+
+            if (_pathWaypointIndex >= _currentPath.Count)
+            {
                 return true;
             }
 
-            Vector2 dir = toTarget.normalized;
+            Vector2 currentPos = _rb.position;
+            Vector2 waypoint = _currentPath[_pathWaypointIndex];
+            Vector2 toWaypoint = waypoint - currentPos;
 
-            // 卡牆防呆：若超過 0.2 秒幾乎沒移動，嘗試沿障礙物切線方向滑動繞過
-            if ((currentPos - _lastStuckCheckPos).sqrMagnitude < 0.0004f)
+            if (toWaypoint.sqrMagnitude <= _arrivalThreshold * _arrivalThreshold)
             {
-                _stuckTimer += Time.fixedDeltaTime;
-                if (_stuckTimer >= 0.2f)
-                {
-                    // 依當前巡邏索引決定左繞或右繞，避免在桌角來回震盪
-                    Vector2 slideDir = (_currentPatrolIndex % 2 == 0)
-                        ? new Vector2(-dir.y, dir.x)
-                        : new Vector2(dir.y, -dir.x);
-                    _rb.MovePosition(currentPos + slideDir * (speed * Time.fixedDeltaTime));
-
-                    if (_stuckTimer >= 1.5f && (CurrentState == BossState.Patrol || CurrentState == BossState.Return))
-                    {
-                        _stuckTimer = 0f;
-                        return true;
-                    }
-                    return false;
-                }
-            }
-            else
-            {
-                _stuckTimer = 0f;
-                _lastStuckCheckPos = currentPos;
+                _pathWaypointIndex++;
+                return _pathWaypointIndex >= _currentPath.Count;
             }
 
-            Vector2 nextPos = currentPos + dir * (speed * Time.fixedDeltaTime);
-            _rb.MovePosition(nextPos);
+            _rb.MovePosition(currentPos + toWaypoint.normalized * (speed * Time.fixedDeltaTime));
             return false;
         }
 
         /// <summary>
-        /// 距離偵測：檢查玩家是否進入主管偵測範圍（3.2 節將再加入 Raycast2D 牆壁遮擋判定）。
+        /// 距離與 Raycast2D 視線遮擋判定：檢查玩家是否進入主管視線範圍且無牆壁遮擋。
         /// </summary>
         private bool CanDetectPlayer()
         {
             if (_playerTransform == null) return false;
-            float sqrDist = ((Vector2)_playerTransform.position - _rb.position).sqrMagnitude;
-            return sqrDist <= _detectionRange * _detectionRange;
+
+            Vector2 bossPos = _rb.position;
+            Vector2 toPlayer = (Vector2)_playerTransform.position - bossPos;
+            float sqrDist = toPlayer.sqrMagnitude;
+
+            if (sqrDist > _detectionRange * _detectionRange) return false;
+
+            float distance = Mathf.Sqrt(sqrDist);
+            if (distance <= 0.001f) return true;
+
+            // 發射 Raycast2D 檢查主管與玩家之間是否有 Wall Layer 遮擋
+            RaycastHit2D hit = Physics2D.Raycast(bossPos, toPlayer / distance, distance, _wallLayerMask);
+            return hit.collider == null;
         }
 
-        private Transform GetNearestPatrolPoint()
+        /// <summary>
+        /// 隨機取得下一個「路線可行」的巡邏點索引（避免連續選到同一點或無法抵達的點）。
+        /// </summary>
+        private int GetRandomFeasiblePatrolIndex(int excludeIndex)
         {
-            Transform nearest = null;
-            float minSqrDist = float.MaxValue;
-            Vector2 currentPos = _rb.position;
+            if (_patrolPoints.Count <= 1) return 0;
+
+            List<int> feasibleIndices = new List<int>();
+            List<Vector2> testPath = new List<Vector2>();
 
             for (int i = 0; i < _patrolPoints.Count; i++)
             {
-                Transform pt = _patrolPoints[i];
-                if (pt == null) continue;
+                if (i == excludeIndex || _patrolPoints[i] == null) continue;
 
-                float sqrDist = ((Vector2)pt.position - currentPos).sqrMagnitude;
-                if (sqrDist < minSqrDist)
+                if (_pathfinder == null || _pathfinder.TryFindPath(_rb.position, _patrolPoints[i].position, testPath))
                 {
-                    minSqrDist = sqrDist;
-                    nearest = pt;
-                    _currentPatrolIndex = i;
+                    feasibleIndices.Add(i);
                 }
             }
 
-            return nearest;
+            if (feasibleIndices.Count == 0) return 0;
+            return feasibleIndices[UnityEngine.Random.Range(0, feasibleIndices.Count)];
         }
 
         /// <summary>
@@ -350,6 +394,13 @@ namespace TodayIQuit.AI
             CurrentState = newState;
             _stateTimer = newState == BossState.Alert ? _alertDuration : 0f;
             _loseSightTimer = 0f;
+            _currentPath.Clear();
+            _chaseRepathTimer = 0f;
+
+            if (newState == BossState.Return)
+            {
+                _currentPatrolIndex = GetRandomFeasiblePatrolIndex(-1);
+            }
 
             if (_alertIndicator != null)
             {
