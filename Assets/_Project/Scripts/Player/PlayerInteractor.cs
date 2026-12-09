@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using TodayIQuit.Core;
 using TodayIQuit.Gameplay;
 
 namespace TodayIQuit.Player
@@ -21,6 +22,9 @@ namespace TodayIQuit.Player
 
         private void Update()
         {
+            // 暫停或非遊玩狀態時禁止互動
+            if (GameManager.Instance != null && !GameManager.Instance.IsPlaying) return;
+
             UpdateBestTarget();
             HandleInteractInput();
         }

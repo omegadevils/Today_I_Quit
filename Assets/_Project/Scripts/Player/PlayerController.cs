@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using TodayIQuit.Core;
 
 namespace TodayIQuit.Player
 {
@@ -60,6 +61,14 @@ namespace TodayIQuit.Player
 
         private void Update()
         {
+            // 暫停或非遊玩狀態時鎖定玩家移動與奔跑輸入
+            if (GameManager.Instance != null && !GameManager.Instance.IsPlaying)
+            {
+                _moveInput = Vector2.zero;
+                IsSprinting = false;
+                return;
+            }
+
             ReadMoveInput();
             UpdateSprintAndStamina();
         }
