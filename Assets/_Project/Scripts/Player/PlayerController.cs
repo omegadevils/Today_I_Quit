@@ -148,7 +148,12 @@ namespace TodayIQuit.Player
         /// </summary>
         private void MovePlayer()
         {
-            if (_rb == null || _moveInput == Vector2.zero) return;
+            if (_rb == null) return;
+
+            // 清除碰撞產生的殘餘物理速度，避免玩家放開按鍵後自己滑動
+            _rb.linearVelocity = Vector2.zero;
+
+            if (_moveInput == Vector2.zero) return;
 
             float currentSpeed = IsSprinting ? _moveSpeed * _sprintSpeedMultiplier : _moveSpeed;
             Vector2 targetPosition = _rb.position + _moveInput * (currentSpeed * Time.fixedDeltaTime);
