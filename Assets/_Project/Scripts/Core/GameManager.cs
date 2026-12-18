@@ -39,6 +39,11 @@ namespace TodayIQuit.Core
         public GameState CurrentState { get; private set; }
 
         /// <summary>
+        /// 取得最近一次通關或失敗的原因訊息。
+        /// </summary>
+        public string LastEndReason { get; private set; }
+
+        /// <summary>
         /// 目前是否處於遊玩進行中狀態。
         /// </summary>
         public bool IsPlaying => CurrentState == GameState.Playing;
@@ -87,6 +92,32 @@ namespace TodayIQuit.Core
             {
                 SetState(GameState.Playing);
             }
+        }
+
+        /// <summary>
+        /// 觸發成功下班通關，確保僅在 Playing 狀態單次觸發並鎖定玩家與 AI 操作。
+        /// </summary>
+        /// <param name="reason">通關說明</param>
+        public void TriggerGameClear(string reason)
+        {
+            if (CurrentState != GameState.Playing) return;
+
+            LastEndReason = reason;
+            Debug.Log($"[GameManager] 通關成功：{reason}");
+            SetState(GameState.Clear);
+        }
+
+        /// <summary>
+        /// 觸發遊戲失敗（例如被主管抓到或時間歸零），確保僅在 Playing 狀態單次觸發。
+        /// </summary>
+        /// <param name="reason">失敗原因說明</param>
+        public void TriggerGameFailed(string reason)
+        {
+            if (CurrentState != GameState.Playing) return;
+
+            LastEndReason = reason;
+            Debug.Log($"[GameManager] 遊戲失敗：{reason}");
+            SetState(GameState.Failed);
         }
 
         /// <summary>

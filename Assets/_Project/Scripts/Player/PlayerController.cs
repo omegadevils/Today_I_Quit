@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using TodayIQuit.Core;
+using TodayIQuit.Gameplay;
 
 namespace TodayIQuit.Player
 {
@@ -51,6 +52,16 @@ namespace TodayIQuit.Player
         private Vector2 _moveInput;
         private float _currentStamina;
         private bool _isExhausted;
+        private float _externalSpeedMultiplier = 1f;
+
+        /// <summary>
+        /// 設定外部移動速度倍率（例如打翻咖啡減速區域）。
+        /// </summary>
+        /// <param name="multiplier">速度倍率（1 為正常速度）</param>
+        public void SetSpeedMultiplier(float multiplier)
+        {
+            _externalSpeedMultiplier = Mathf.Clamp(multiplier, 0.1f, 3f);
+        }
 
         private void Awake()
         {
@@ -61,8 +72,9 @@ namespace TodayIQuit.Player
 
         private void Update()
         {
-            // 暫停或非遊玩狀態時鎖定玩家移動與奔跑輸入
-            if (GameManager.Instance != null && !GameManager.Instance.IsPlaying)
+            // 暫停、非遊玩狀態或正在執行任務中時鎖定玩家移動與奔跑輸入
+            if ((GameManager.Instance != null && !GameManager.Instance.IsPlaying) ||
+                (TaskManager.Instance != null && TaskManager.Instance.IsDoingTask))
             {
                 _moveInput = Vector2.zero;
                 IsSprinting = false;
@@ -155,7 +167,8 @@ namespace TodayIQuit.Player
 
             if (_moveInput == Vector2.zero) return;
 
-            float currentSpeed = IsSprinting ? _moveSpeed * _sprintSpeedMultiplier : _moveSpeed;
+            float baseSpeed = IsSprinting ? _moveSpeed * _sprintSpeedMultiplier : _moveSpeed;
+            float currentSpeed = baseSpeed * _externalSpeedMultiplier;
             Vector2 targetPosition = _rb.position + _moveInput * (currentSpeed * Time.fixedDeltaTime);
             _rb.MovePosition(targetPosition);
         }

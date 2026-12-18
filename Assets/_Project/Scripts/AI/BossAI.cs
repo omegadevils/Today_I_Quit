@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using TodayIQuit.Core;
+using TodayIQuit.Gameplay;
 
 namespace TodayIQuit.AI
 {
@@ -60,6 +61,11 @@ namespace TodayIQuit.AI
         [Tooltip("用來阻擋主管視線的牆壁圖層（Wall Layer）")]
         private LayerMask _wallLayerMask;
 
+        [Header("抓捕判定設定")]
+        [SerializeField]
+        [Tooltip("主管抓捕玩家的距離門檻（單位：公尺）")]
+        private float _catchDistance = 0.95f;
+
         [Header("A* 尋路設定")]
         [SerializeField]
         [Tooltip("A* 尋路網格左下角邊界")]
@@ -107,6 +113,24 @@ namespace TodayIQuit.AI
         private int _pathWaypointIndex;
         private float _chaseRepathTimer;
         private Vector2 _currentPathGoal;
+        private bool _hasCaughtPlayer;
+        private bool _hasTempPatrolOverride;
+        private Vector2 _tempPatrolTarget;
+        private float _tempPatrolTimer;
+
+        /// <summary>
+        /// 暫時覆寫主管巡邏目標（例如「臨時會議」隨機事件），抵達後停留指定秒數。
+        /// </summary>
+        /// <param name="targetPos">臨時目標座標</param>
+        /// <param name="duration">停留或持續時間（單位：秒）</param>
+        public void OverrideTemporaryPatrolTarget(Vector2 targetPos, float duration)
+        {
+            _hasTempPatrolOverride = true;
+            _tempPatrolTarget = targetPos;
+            _tempPatrolTimer = duration;
+            _currentPath.Clear();
+            Debug.Log($"[BossAI] 收到臨時巡邏目標：{targetPos}（持續 {duration} 秒）");
+        }
 
         private void Awake()
         {
@@ -156,6 +180,8 @@ namespace TodayIQuit.AI
             // 遊戲暫停或非遊玩狀態時停止主管 AI 運作
             if (GameManager.Instance != null && !GameManager.Instance.IsPlaying) return;
 
+            if (CheckCatchPlayer()) return;
+
             UpdateStateLogic();
         }
 
@@ -167,10 +193,63 @@ namespace TodayIQuit.AI
         }
 
         /// <summary>
+        /// 檢查主管與玩家距離是否小於抓捕距離，並確保僅單次觸發失敗流程。
+        /// </summary>
+        private bool CheckCatchPlayer()
+        {
+            if (_hasCaughtPlayer || _playerTransform == null) return _hasCaughtPlayer;
+            if (TaskManager.Instance != null && TaskManager.Instance.IsDoingTask) return false;
+
+            float sqrDist = ((Vector2)_playerTransform.position - _rb.position).sqrMagnitude;
+            if (sqrDist <= _catchDistance * _catchDistance)
+            {
+                TriggerCatch();
+                return true;
+            }
+
+            return false;
+        }
+
+        private void OnCollisionEnter2D(Collision2D collision)
+        {
+            if (GameManager.Instance != null && !GameManager.Instance.IsPlaying) return;
+            if (TaskManager.Instance != null && TaskManager.Instance.IsDoingTask) return;
+
+            if (!_hasCaughtPlayer && collision.gameObject.CompareTag("Player"))
+            {
+                TriggerCatch();
+            }
+        }
+
+        private void TriggerCatch()
+        {
+            if (_hasCaughtPlayer) return;
+
+            _hasCaughtPlayer = true;
+            _rb.linearVelocity = Vector2.zero;
+            Debug.Log("[BossAI] 主管抓到玩家！");
+
+            if (GameManager.Instance != null)
+            {
+                GameManager.Instance.TriggerGameFailed("CAUGHT BY BOSS! FAILED!");
+            }
+        }
+
+        /// <summary>
         /// 更新四狀態 FSM 的狀態轉換邏輯。
         /// </summary>
         private void UpdateStateLogic()
         {
+            // 玩家正在做任務時，主管不進入警戒與追擊；若原本在警戒或追擊中則返回巡邏
+            if (TaskManager.Instance != null && TaskManager.Instance.IsDoingTask)
+            {
+                if (CurrentState == BossState.Alert || CurrentState == BossState.Chase)
+                {
+                    ChangeState(BossState.Return);
+                }
+                return;
+            }
+
             bool canSeePlayer = CanDetectPlayer();
 
             switch (CurrentState)
@@ -248,6 +327,22 @@ namespace TodayIQuit.AI
 
         private void MovePatrol()
         {
+            // 若有臨時事件目標（如臨時會議），優先前往該位置並停留
+            if (_hasTempPatrolOverride)
+            {
+                _tempPatrolTimer -= Time.fixedDeltaTime;
+                if (_tempPatrolTimer <= 0f)
+                {
+                    _hasTempPatrolOverride = false;
+                    _currentPath.Clear();
+                }
+                else
+                {
+                    FollowPathTo(_tempPatrolTarget, _patrolSpeed);
+                    return;
+                }
+            }
+
             if (_patrolPoints.Count == 0) return;
 
             if (_stateTimer > 0f)
@@ -345,6 +440,7 @@ namespace TodayIQuit.AI
         private bool CanDetectPlayer()
         {
             if (_playerTransform == null) return false;
+            if (TaskManager.Instance != null && TaskManager.Instance.IsDoingTask) return false;
 
             Vector2 bossPos = _rb.position;
             Vector2 toPlayer = (Vector2)_playerTransform.position - bossPos;
