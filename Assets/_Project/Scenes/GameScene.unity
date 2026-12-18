@@ -1513,7 +1513,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &348885258
 RectTransform:
   m_ObjectHideFlags: 0
@@ -2820,6 +2820,7 @@ MonoBehaviour:
   _wallLayerMask:
     serializedVersion: 2
     m_Bits: 64
+  _catchDistance: 0.95
   _mapMinBounds: {x: -13.5, y: -8.5}
   _mapMaxBounds: {x: 13.5, y: 8.5}
   _pathGridSize: 0.5
@@ -2905,7 +2906,7 @@ SpriteRenderer:
   m_GlobalIlluminationMeshLod: 0
   m_SortingLayerID: 0
   m_SortingLayer: 0
-  m_SortingOrder: 2
+  m_SortingOrder: 1
   m_MaskInteraction: 0
   m_Sprite: {fileID: 3006543129663489866, guid: 53870eee68c6f784ba35b1af8d9b0660, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
@@ -10351,7 +10352,7 @@ SpriteRenderer:
   m_GlobalIlluminationMeshLod: 0
   m_SortingLayerID: 0
   m_SortingLayer: 0
-  m_SortingOrder: 1
+  m_SortingOrder: 0
   m_MaskInteraction: 0
   m_Sprite: {fileID: 1890180988894190284, guid: a10c517109f6c4c4c9a24d173c1c4e04, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
